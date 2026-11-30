@@ -1,0 +1,17 @@
+# Functional quicksort built from filter/concatenation.
+fn qsort(xs) {
+    if len(xs) < 2 { return xs; }
+    let pivot = xs[0];
+    let rest = filter(fn(x) { return true; }, range(1, len(xs)));
+    let lo = [];
+    let hi = [];
+    for_each_index(rest, fn(i) {
+        if xs[i] < pivot { push(lo, xs[i]); } else { push(hi, xs[i]); }
+    });
+    return qsort(lo) + [pivot] + qsort(hi);
+}
+fn for_each_index(idxs, f) {
+    let i = 0;
+    while i < len(idxs) { f(idxs[i]); i = i + 1; }
+}
+print(qsort([9, 3, 7, 1, 8, 2, 5, 3, 0, 6]));

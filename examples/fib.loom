@@ -1,0 +1,22 @@
+# Recursive vs. iterative Fibonacci, timed on the Loom VM itself.
+fn fib(n) {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn fib_fast(n) {
+    let a = 0;
+    let b = 1;
+    while n > 0 {
+        let t = a + b;
+        a = b;
+        b = t;
+        n = n - 1;
+    }
+    return a;
+}
+
+let t0 = clock();
+print("fib(20) recursive =", fib(20));
+print("fib(80) iterative =", fib_fast(80));
+print("took", floor((clock() - t0) * 1000), "ms");

@@ -1,0 +1,21 @@
+# Closures capture their defining scope, so each counter has private state.
+fn make_counter(step) {
+    let n = 0;
+    return fn() {
+        n = n + step;
+        return n;
+    };
+}
+
+let by1 = make_counter(1);
+let by10 = make_counter(10);
+by1(); by1();
+by10();
+print("by1:", by1(), " by10:", by10());
+
+# Function composition + higher-order builtins
+fn compose(f, g) { return fn(x) { return f(g(x)); }; }
+let inc = fn(x) { return x + 1; };
+let dbl = fn(x) { return x * 2; };
+print(map(compose(inc, dbl), range(1, 6)));
+print(reduce(fn(a, b) { return a + b; }, range(1, 101), 0));

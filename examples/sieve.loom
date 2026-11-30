@@ -1,0 +1,24 @@
+# Sieve of Eratosthenes with break/continue and list mutation.
+fn primes_below(limit) {
+    let is_prime = map(fn(i) { return i >= 2; }, range(limit));
+    let i = 2;
+    while i * i < limit {
+        if not is_prime[i] { i = i + 1; continue; }
+        let j = i * i;
+        while j < limit {
+            is_prime[j] = false;
+            j = j + i;
+        }
+        i = i + 1;
+    }
+    let out = [];
+    let k = 0;
+    while k < limit {
+        if is_prime[k] { push(out, k); }
+        k = k + 1;
+    }
+    return out;
+}
+let ps = primes_below(100);
+print(len(ps), "primes below 100:");
+print(join(map(str, ps), " "));
