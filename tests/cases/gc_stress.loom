@@ -1,0 +1,20 @@
+# Lots of garbage while live data (lists, closures, strings) must survive collections.
+let keep = [];
+let counter = fn() { let n = 0; return fn() { n = n + 1; return n; }; }();
+let i = 0;
+while i < 30000 {
+    let tmp = [i, [i + 1, str(i)], "garbage" + str(i)];
+    if i % 1000 == 0 { push(keep, tmp); }
+    counter();
+    i = i + 1;
+}
+print(len(keep), keep[0], keep[29], counter());
+
+# recursion that allocates on every frame
+fn build(n) { if n == 0 { return []; } return [n] + build(n - 1); }
+print(len(build(500)), build(5));
+
+# natives that call back into Loom while allocating
+let squares = map(fn(x) { return [x, x * x]; }, range(2000));
+print(squares[1999], len(filter(fn(p) { return p[1] % 2 == 0; }, squares)));
+print(len(sort(range(1000), fn(x) { return str(x); })));

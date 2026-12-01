@@ -1,0 +1,2 @@
+# expect: cannot add string and number
+print("a" + 1);

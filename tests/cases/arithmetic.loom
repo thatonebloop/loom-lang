@@ -1,0 +1,8 @@
+print(1 + 2 * 3 - 4 / 2);
+print(7 % 3, -7 % 3, 2 * (3 + 4));
+print(10 / 4, 1 / 3);
+print(1 < 2, 2 <= 2, 3 > 4, "a" < "b", "abc" == "abc", 1 == 1.0);
+print(not nil, not 0, nil == false);
+print(-(-3), --3);
+print(sqrt(16), floor(3.9), abs(-2), pow(2, 10));
+print(num("42") + 1, num("2.5") * 2);

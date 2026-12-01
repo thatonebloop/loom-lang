@@ -1,0 +1,15 @@
+[9, 1, 2] 3 2
+[1, 2, 9] ["apple", "fig", "pear"]
+[[2, "a"], [1, "b"], [0, "z"]]
+[81, 1, 4]
+[9, 2]
+55
+[0, 1, 2, 3, 4] [2, 3, 4, 5] [10, 7, 4, 1]
+[1, 2, 3] true true
+12 h d world hello
+["a", "b", "", "c"] x-1-nil-true
+tab	here quote"d back\slash
+12! number string list nil function function
+Hi 65
+[1] 3
+[1, [2, [3, "x"]]]

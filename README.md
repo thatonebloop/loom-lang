@@ -1,8 +1,6 @@
 # Loom 🧵
 
-A small but complete programming language, written in pure Python with zero dependencies.
-
-Source code goes through a full pipeline: **lexer → Pratt parser → bytecode compiler → stack VM**, with lexical closures, first-class functions, lists, `break`/`continue`, higher-order builtins, line-accurate errors, and a bytecode disassembler.
+A small, complete programming language implemented **natively in C**. There is no host language: the whole toolchain — lexer, compiler, bytecode VM, garbage collector and standard library — builds into one self-contained `loom` executable that only needs libc.
 
 ```
 fn make_counter(step) {
@@ -14,53 +12,80 @@ by10();
 print(by10());   # 20
 ```
 
-## Run it
+Loom is complex enough to run real programs. The repo includes a **Brainfuck interpreter written in Loom** (`examples/brainfuck.loom`) and an N-Queens solver.
+
+## Build & run
 
 ```bash
-python -m loom                      # REPL
-python -m loom examples/sieve.loom  # run a file
-python -m loom examples/fib.loom --dis   # show the bytecode
-python -m unittest discover -s tests -t .  # run tests
+make                        # builds ./loom (needs only a C11 compiler + make)
+make test                   # 18 tests, run twice: normally and with GC stress
+sudo make install           # optional: installs to /usr/local/bin
+
+./loom examples/nqueens.loom
+./loom -e 'print(map(fn(x) { return x * x; }, range(1, 6)))'
+./loom --dis examples/fib.loom   # show the bytecode
+./loom                           # REPL
 ```
-
-Requires Python 3.9+.
-
-## Architecture
-
-| Stage | File | What it does |
-|---|---|---|
-| Lexer | `loom/lexer.py` | Regex tokenizer, string escapes, `#` comments, line tracking |
-| Parser | `loom/parser.py` | Recursive descent + precedence climbing. AST nodes are `(kind, line, ...)` tuples |
-| Compiler | `loom/compiler.py` | AST → flat bytecode per function (`Code` objects), jump patching, scope unwinding for `break`/`continue` |
-| VM | `loom/vm.py` | Value stack + call frames + environment chains. Re-entrant, so builtins like `map` can call Loom closures |
-| CLI | `loom/__main__.py` | REPL (multi-line aware), file runner, `--dis` disassembler |
-
-### Bytecode
-
-```
-== f(a) ==
-0000  L1   LOAD      'a'
-0001  L1   LOAD      'x'
-0002  L1   BIN       '+'
-0003  L1   RET
-```
-
-Opcodes: `CONST LOAD DEFINE STORE POP DUP BIN NEG NOT JMP JMPF JMPF_KEEP JMPT_KEEP LIST INDEX SETINDEX MAKEFN ENTER EXIT CALL RET`.
-
-Closures work because `MAKEFN` captures the current environment and every `CALL` creates a child environment of the captured one. Block scopes are `ENTER`/`EXIT` pairs, which the compiler balances when you `break` out of nested blocks.
 
 ## Language tour
 
-- Values: numbers (int/float), strings, `true`/`false`/`nil`, lists, functions. Only `nil` and `false` are falsy.
-- Statements: `let`, assignment, `if`/`else if`/`else`, `while`, `break`, `continue`, `return`, blocks, `fn name(...) {}`.
-- Expressions: arithmetic, comparison, `and`/`or` (short-circuit), `not`, indexing, calls, list literals, anonymous `fn(x) { ... }`.
-- Builtins: `print len push pop range str num map filter reduce sort join split type sqrt floor clock`.
+```
+# values: numbers (doubles), strings, true/false/nil, lists, functions
+let xs = [3, 1, 2];
+xs[0] = 9;
+print(sort(xs), len(xs), xs[-1]);
 
-See [`examples/`](examples) for closures, a sieve of Eratosthenes, quicksort and Fibonacci.
+# control flow
+while i < 10 { if i % 2 == 0 { i = i + 1; continue; } break; }
+
+# first-class functions and closures
+let add = fn(a) { return fn(b) { return a + b; }; };
+print(add(2)(3));
+
+# higher-order builtins
+print(reduce(fn(a, b) { return a + b; }, range(1, 101), 0));   # 5050
+```
+
+- **Statements:** `let`, assignment, `if / else if / else`, `while`, `break`, `continue`, `return`, blocks, `fn name(...) { }`
+- **Expressions:** arithmetic, comparison, `and` / `or` (short-circuit), `not`, indexing (negative indices allowed), calls, list literals, anonymous `fn(x) { ... }`
+- **Truthiness:** only `nil` and `false` are falsy
+- **Equality:** numbers/strings/booleans by value, lists structurally, functions by identity
+- **Numbers** are IEEE doubles. `%` is a remainder with the sign of the dividend (`-7 % 3 == -1`).
+- **Builtins:** `print write input exit assert len type str num chr ord sqrt floor abs pow clock push pop range map filter reduce sort join split substr`
+
+Errors report the source line: `error: [line 3] undefined variable 'nope'`.
+
+## How it works
+
+| File | Role |
+|---|---|
+| `src/lexer.c` | On-demand tokenizer with line tracking |
+| `src/compiler.c` | Single-pass compiler: precedence-climbing parser that emits bytecode directly (no AST), jump patching, scope unwinding for `break`/`continue`, plus the disassembler |
+| `src/vm.c` | Stack-based interpreter loop, call frames, closures, re-entrant `vm_call` so natives can call back into Loom |
+| `src/object.c` | Heap objects, string interning, value printing, **mark-and-sweep garbage collector** |
+| `src/builtins.c` | The native standard library |
+| `src/main.c` | CLI, REPL (multi-line aware), `--dis`, `-e` |
+
+**Closures** work because `MAKEFN` captures the current environment object and every call creates a child environment of it. Block scopes are `ENTER`/`EXIT` pairs, which the compiler balances when you `break`/`continue` out of nested blocks.
+
+**Garbage collection:** every heap object lives on one list. A collection marks from the VM stack, the active frames' environments and the globals using an explicit work list (so deeply nested data can't overflow the C stack), then sweeps. Collections only start at *safe points* (function calls and backward jumps), never inside an allocation; natives that build results across callbacks (`map`, `filter`, `sort`, ...) keep their temporaries rooted on the VM stack.
+
+### Debugging the GC
+
+```bash
+LOOM_GC_STRESS=1 ./loom program.loom   # collect at every safe point
+```
+
+The test suite runs in this mode, and was also run under AddressSanitizer + UBSan (CI does this on every push).
+
+## Tests
+
+`tests/cases/*.loom` must print exactly the matching `.out`; `tests/errors/*.loom` start with `# expect: <text>` and must fail with that message. Run with `make test`.
 
 ## Ideas for extending it
 
-- Maps/dictionaries and a `for x in xs` loop
-- Constant folding and peephole optimization in the compiler
-- Replace environment chains with resolved slots + upvalues (as in clox)
-- A `--trace` flag that prints the stack at each instruction
+- Maps/dictionaries and `for x in xs`
+- Resolve variables to slots at compile time (upvalues, as in clox) instead of walking environment chains
+- Constant folding and a peephole optimizer
+- A generational or incremental collector
+- A module system (`import "file.loom"`)

@@ -1,0 +1,20 @@
+let xs = [3, 1, 2];
+xs[0] = 9;
+print(xs, len(xs), xs[-1]);
+print(sort(xs), sort(["pear", "apple", "fig"]));
+print(sort([[1, "b"], [0, "z"], [2, "a"]], fn(p) { return p[1]; }));
+print(map(fn(x) { return x * x; }, xs));
+print(filter(fn(x) { return x > 1; }, xs));
+print(reduce(fn(a, b) { return a + b; }, range(1, 11), 0));
+print(range(5), range(2, 6), range(10, 0, -3));
+print([1, 2] + [3], [] == [], [1, [2]] == [1, [2]]);
+
+let s = "hello, world";
+print(len(s), s[0], s[-1], substr(s, 7), substr(s, 0, 5));
+print(split("a,b,,c", ","), join(["x", 1, nil, true], "-"));
+print("tab\there", "quote\"d", "back\\slash");
+print(str(12) + "!", type(1), type("s"), type([]), type(nil), type(print), type(fn() {}));
+print(chr(72) + chr(105), ord("A"));
+print(push([], 1), pop([1, 2, 3]));
+let nested = [1, [2, [3, "x"]]];
+print(nested);

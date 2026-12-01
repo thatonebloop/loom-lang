@@ -5,18 +5,29 @@ on:
   pull_request:
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  build-test:
     strategy:
       matrix:
-        python-version: ["3.9", "3.11", "3.12"]
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Unit tests
-        run: python -m unittest discover -s tests -t . -v
-      - name: Run examples
+      - name: Build
+        run: make
+      - name: Tests (normal + GC stress)
+        run: make test
+      - name: Examples
         run: |
-          for f in examples/*.loom; do echo "== $f"; python -m loom "$f"; done
+          for f in examples/*.loom; do echo "== $f"; ./loom "$f" || exit 1; done
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with ASan + UBSan
+        run: |
+          mkdir -p build
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -g -O1 -fsanitize=address,undefined \
+             -fno-omit-frame-pointer src/*.c -o build/loom-asan -lm
+      - name: Run tests under sanitizers with GC stress
+        run: LOOM_GC_STRESS=1 ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 sh tests/run.sh build/loom-asan

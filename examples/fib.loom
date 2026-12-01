@@ -18,5 +18,5 @@ fn fib_fast(n) {
 
 let t0 = clock();
 print("fib(20) recursive =", fib(20));
-print("fib(80) iterative =", fib_fast(80));
+print("fib(70) iterative =", fib_fast(70));
 print("took", floor((clock() - t0) * 1000), "ms");

@@ -1,0 +1,18 @@
+let x = 1;
+{ let x = 2; { let x = 3; print(x); } print(x); }
+print(x);
+
+fn f() { let x = "local"; return x; }
+print(f(), x);
+
+fn outer() {
+    let v = 0;
+    fn bump() { v = v + 1; }
+    bump(); bump();
+    return v;
+}
+print(outer());
+
+# recursion through the defining scope
+fn fact(n) { if n <= 1 { return 1; } return n * fact(n - 1); }
+print(fact(10), fact(20));

@@ -1,0 +1,19 @@
+fn counter(step) {
+    let n = 0;
+    return fn() { n = n + step; return n; };
+}
+let a = counter(1);
+let b = counter(10);
+a(); a(); b();
+print(a(), b());
+
+fn compose(f, g) { return fn(x) { return f(g(x)); }; }
+let inc = fn(x) { return x + 1; };
+let dbl = fn(x) { return x * 2; };
+print(compose(inc, dbl)(5), compose(dbl, inc)(5));
+
+# closures see later mutation of captured variables
+let x = 1;
+let show = fn() { return x; };
+x = 99;
+print(show());
