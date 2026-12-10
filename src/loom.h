@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LOOM_VERSION "0.2.0"
+#define LOOM_VERSION "0.3.0"
 
 /* ---------- values ---------- */
 typedef struct Obj Obj;
@@ -22,13 +22,17 @@ typedef struct {
 #define NUM_V(x)   ((Value){V_NUM, {.n = (x)}})
 #define OBJ_V(x)   ((Value){V_OBJ, {.o = (Obj *)(x)}})
 
-typedef enum { O_STR, O_LIST, O_FUNC, O_CLOSURE, O_NATIVE, O_ENV } OType;
+typedef enum { O_STR, O_LIST, O_MAP, O_MESH, O_FUNC, O_CLOSURE, O_NATIVE, O_ENV } OType;
 struct Obj { OType type; bool marked; bool perm; Obj *next; };
 
 #define IS_OBJ(v, ty) ((v).t == V_OBJ && (v).as.o->type == (ty))
 
 typedef struct { Obj o; int len; char chars[]; } ObjString;
 typedef struct { Obj o; int len, cap; Value *items; } ObjList;
+/* insertion-ordered hash map: dense key/value arrays plus an open-addressing index */
+typedef struct { Obj o; int len, cap; Value *keys, *vals; int *index; int icap; } ObjMap;
+/* triangle mesh for the 3D renderer */
+typedef struct { Obj o; int nv, nt; double *pos, *nrm, *uv; int *idx; } ObjMesh;
 
 /* ---------- bytecode ---------- */
 #define OPCODES(X) \
@@ -36,7 +40,8 @@ typedef struct { Obj o; int len, cap; Value *items; } ObjList;
     X(ADD) X(SUB) X(MUL) X(DIV) X(MOD) \
     X(LT) X(LE) X(GT) X(GE) X(EQ) X(NE) X(NEG) X(NOT) \
     X(JMP) X(JMPF) X(JMPF_KEEP) X(JMPT_KEEP) \
-    X(LIST) X(INDEX) X(SETINDEX) X(MAKEFN) X(ENTER) X(EXIT) X(CALL) X(RET)
+    X(LIST) X(MAP) X(INDEX) X(SETINDEX) X(DUP2) X(LEN) X(ITER) \
+    X(MAKEFN) X(ENTER) X(EXIT) X(CALL) X(RET)
 
 enum {
 #define X(n) OP_##n,
@@ -72,7 +77,8 @@ typedef enum {
     T_LPAREN, T_RPAREN, T_LBRACE, T_RBRACE, T_LBRACK, T_RBRACK, T_COMMA, T_SEMI,
     T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT,
     T_EQ, T_EQEQ, T_NEQ, T_LT, T_LE, T_GT, T_GE,
-    T_LET, T_FN, T_IF, T_ELSE, T_WHILE, T_RETURN, T_BREAK, T_CONTINUE,
+    T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ, T_DOT, T_COLON,
+    T_LET, T_FN, T_IF, T_ELSE, T_WHILE, T_FOR, T_IN, T_RETURN, T_BREAK, T_CONTINUE,
     T_TRUE, T_FALSE, T_NIL, T_AND, T_OR, T_NOT
 } TokType;
 
@@ -121,6 +127,11 @@ ObjString *new_string(const char *chars, int len);
 ObjString *intern(const char *chars, int len);
 ObjList *new_list(int cap);
 void list_push(ObjList *l, Value v);
+ObjMap *new_map(void);
+Value map_get(ObjMap *m, Value key, bool *found);
+void map_set(ObjMap *m, Value key, Value v);
+bool map_delete(ObjMap *m, Value key);
+ObjMesh *new_mesh(int nv, int nt);
 ObjEnv *new_env(ObjEnv *parent);
 void env_define(ObjEnv *e, ObjString *name, Value v);
 Value *env_find(ObjEnv *e, ObjString *name);
@@ -141,5 +152,8 @@ void vm_init(void);
 bool vm_run(const char *src, bool dump_only);
 Value vm_call(Value fn, int argc, Value *argv);
 void install_builtins(void);
+void install_math_builtins(void);
+void load_prelude(void);
+void loom_seed(uint64_t s);
 
 #endif

@@ -9,7 +9,7 @@ void lex_init(Lexer *L, const char *src) { L->cur = src; L->line = 1; }
 
 static const struct { const char *word; TokType type; } KEYWORDS[] = {
     {"let", T_LET}, {"fn", T_FN}, {"if", T_IF}, {"else", T_ELSE},
-    {"while", T_WHILE}, {"return", T_RETURN}, {"break", T_BREAK},
+    {"while", T_WHILE}, {"for", T_FOR}, {"in", T_IN}, {"return", T_RETURN}, {"break", T_BREAK},
     {"continue", T_CONTINUE}, {"true", T_TRUE}, {"false", T_FALSE},
     {"nil", T_NIL}, {"and", T_AND}, {"or", T_OR}, {"not", T_NOT},
 };
@@ -32,8 +32,13 @@ Token lex_next(Lexer *L) {
 
     if (is_digit(c)) {
         const char *p = L->cur;
-        while (is_digit(*p)) p++;
-        if (*p == '.' && is_digit(p[1])) { p++; while (is_digit(*p)) p++; }
+        if (c == '0' && (p[1] == 'x' || p[1] == 'X') && isxdigit((unsigned char)p[2])) {
+            p += 2;                                  /* hex literal, e.g. 0xFF8800 */
+            while (isxdigit((unsigned char)*p)) p++;
+        } else {
+            while (is_digit(*p)) p++;
+            if (*p == '.' && is_digit(p[1])) { p++; while (is_digit(*p)) p++; }
+        }
         char tmp[64];
         int n = (int)(p - L->cur);
         if (n >= (int)sizeof tmp) loom_error(L->line, "number literal too long");
@@ -84,10 +89,12 @@ Token lex_next(Lexer *L) {
     case ']': t.type = T_RBRACK; break;
     case ',': t.type = T_COMMA; break;
     case ';': t.type = T_SEMI; break;
-    case '+': t.type = T_PLUS; break;
-    case '-': t.type = T_MINUS; break;
-    case '*': t.type = T_STAR; break;
-    case '/': t.type = T_SLASH; break;
+    case '+': if (n == '=') { L->cur++; t.len = 2; t.type = T_PLUSEQ; } else t.type = T_PLUS; break;
+    case '-': if (n == '=') { L->cur++; t.len = 2; t.type = T_MINUSEQ; } else t.type = T_MINUS; break;
+    case '*': if (n == '=') { L->cur++; t.len = 2; t.type = T_STAREQ; } else t.type = T_STAR; break;
+    case '/': if (n == '=') { L->cur++; t.len = 2; t.type = T_SLASHEQ; } else t.type = T_SLASH; break;
+    case '.': t.type = T_DOT; break;
+    case ':': t.type = T_COLON; break;
     case '%': t.type = T_PERCENT; break;
     case '=': if (n == '=') { L->cur++; t.len = 2; t.type = T_EQEQ; } else t.type = T_EQ; break;
     case '<': if (n == '=') { L->cur++; t.len = 2; t.type = T_LE; } else t.type = T_LT; break;

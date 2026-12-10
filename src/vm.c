@@ -13,6 +13,7 @@ void vm_init(void) {
     vm.gc_stress = getenv("LOOM_GC_STRESS") != NULL;
     vm.globals = new_env(NULL);
     install_builtins();
+    load_prelude();
 }
 
 static inline void push(Value v) {
@@ -162,10 +163,55 @@ static Value run(int base) {
             push(OBJ_V(l));
             break;
         }
+        case OP_MAP: {
+            ObjMap *m = new_map();
+            Value *kv = vm.top - in.arg * 2;
+            push(OBJ_V(m));                       /* keep reachable while filling */
+            for (int i = 0; i < in.arg; i++) map_set(m, kv[2 * i], kv[2 * i + 1]);
+            vm.top--;
+            vm.top -= in.arg * 2;
+            push(OBJ_V(m));
+            break;
+        }
+        case OP_DUP2: {
+            Value a = vm.top[-2], b = vm.top[-1];
+            push(a);
+            push(b);
+            break;
+        }
+        case OP_LEN: {
+            Value v = vm.top[-1];
+            if (IS_OBJ(v, O_LIST)) vm.top[-1] = NUM_V(((ObjList *)v.as.o)->len);
+            else if (IS_OBJ(v, O_STR)) vm.top[-1] = NUM_V(((ObjString *)v.as.o)->len);
+            else if (IS_OBJ(v, O_MAP)) vm.top[-1] = NUM_V(((ObjMap *)v.as.o)->len);
+            else loom_error(0, "cannot take the length of %s", type_name(v));
+            break;
+        }
+        case OP_ITER: {                           /* normalise an iterable into a list */
+            Value v = vm.top[-1];
+            if (IS_OBJ(v, O_LIST)) break;
+            if (IS_OBJ(v, O_MAP)) {
+                ObjMap *m = (ObjMap *)v.as.o;
+                ObjList *l = new_list(m->len);
+                for (int i = 0; i < m->len; i++) l->items[l->len++] = m->keys[i];
+                vm.top[-1] = OBJ_V(l);
+            } else if (IS_OBJ(v, O_STR)) {
+                ObjString *s = (ObjString *)v.as.o;
+                ObjList *l = new_list(s->len);
+                for (int i = 0; i < s->len; i++) l->items[l->len++] = OBJ_V(new_string(s->chars + i, 1));
+                vm.top[-1] = OBJ_V(l);
+            } else {
+                loom_error(0, "cannot iterate over %s", type_name(v));
+            }
+            break;
+        }
         case OP_INDEX: {
             Value idx = vm.top[-1], obj = vm.top[-2];
             Value r;
-            if (IS_OBJ(obj, O_LIST)) {
+            if (IS_OBJ(obj, O_MAP)) {
+                bool found;
+                r = map_get((ObjMap *)obj.as.o, idx, &found);
+            } else if (IS_OBJ(obj, O_LIST)) {
                 ObjList *l = (ObjList *)obj.as.o;
                 r = l->items[index_of(obj, l->len, idx)];
             } else if (IS_OBJ(obj, O_STR)) {
@@ -180,7 +226,13 @@ static Value run(int base) {
         }
         case OP_SETINDEX: {
             Value v = vm.top[-1], idx = vm.top[-2], obj = vm.top[-3];
-            if (!IS_OBJ(obj, O_LIST)) loom_error(0, "only lists support index assignment, not %s", type_name(obj));
+            if (IS_OBJ(obj, O_MAP)) {
+                map_set((ObjMap *)obj.as.o, idx, v);
+                vm.top -= 2;
+                vm.top[-1] = v;
+                break;
+            }
+            if (!IS_OBJ(obj, O_LIST)) loom_error(0, "only lists and maps support index assignment, not %s", type_name(obj));
             ObjList *l = (ObjList *)obj.as.o;
             l->items[index_of(obj, l->len, idx)] = v;
             vm.top -= 2;

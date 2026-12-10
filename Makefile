@@ -12,7 +12,7 @@ all: loom
 loom: $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
-build/%.o: src/%.c src/loom.h
+build/%.o: src/%.c src/loom.h src/gfx.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
