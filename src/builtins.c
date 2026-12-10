@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "loom.h"
+#include "gfx.h"
 
 static double num_arg(Value *a, int i, const char *fn) {
     if (a[i].t != V_NUM) loom_error(0, "%s() argument %d must be a number, got %s", fn, i + 1, type_name(a[i]));
@@ -53,6 +54,7 @@ static Value n_input(int argc, Value *a) {
 
 static Value n_exit(int argc, Value *a) {
     fflush(stdout);
+    gfx_shutdown();
     exit(argc ? (int)num_arg(a, 0, "exit") : 0);
 }
 
@@ -67,7 +69,8 @@ static Value n_len(int argc, Value *a) {
     (void)argc;
     if (IS_OBJ(a[0], O_STR)) return NUM_V(((ObjString *)a[0].as.o)->len);
     if (IS_OBJ(a[0], O_LIST)) return NUM_V(((ObjList *)a[0].as.o)->len);
-    loom_error(0, "len() needs a string or list, got %s", type_name(a[0]));
+    if (IS_OBJ(a[0], O_MAP)) return NUM_V(((ObjMap *)a[0].as.o)->len);
+    loom_error(0, "len() needs a string, list or map, got %s", type_name(a[0]));
 }
 static Value n_type(int argc, Value *a) { (void)argc; const char *t = type_name(a[0]); return OBJ_V(new_string(t, (int)strlen(t))); }
 static Value n_str(int argc, Value *a) {
@@ -257,6 +260,126 @@ static Value n_substr(int argc, Value *a) {
     return OBJ_V(new_string(s->chars + start, len));
 }
 
+
+/* ---- maps ---- */
+static ObjMap *map_arg(Value *a, int i, const char *fn) {
+    if (!IS_OBJ(a[i], O_MAP)) loom_error(0, "%s() argument %d must be a map, got %s", fn, i + 1, type_name(a[i]));
+    return (ObjMap *)a[i].as.o;
+}
+static Value n_keys(int argc, Value *a) {
+    (void)argc;
+    ObjMap *m = map_arg(a, 0, "keys");
+    ObjList *l = new_list(m->len);
+    for (int i = 0; i < m->len; i++) l->items[l->len++] = m->keys[i];
+    return OBJ_V(l);
+}
+static Value n_values(int argc, Value *a) {
+    (void)argc;
+    ObjMap *m = map_arg(a, 0, "values");
+    ObjList *l = new_list(m->len);
+    for (int i = 0; i < m->len; i++) l->items[l->len++] = m->vals[i];
+    return OBJ_V(l);
+}
+static Value n_has(int argc, Value *a) {
+    (void)argc;
+    bool found;
+    map_get(map_arg(a, 0, "has"), a[1], &found);
+    return BOOL_V(found);
+}
+static Value n_del(int argc, Value *a) { (void)argc; return BOOL_V(map_delete(map_arg(a, 0, "del"), a[1])); }
+static Value n_copy(int argc, Value *a) {
+    (void)argc;
+    if (IS_OBJ(a[0], O_LIST)) {
+        ObjList *x = (ObjList *)a[0].as.o, *l = new_list(x->len);
+        for (int i = 0; i < x->len; i++) l->items[l->len++] = x->items[i];
+        return OBJ_V(l);
+    }
+    ObjMap *x = map_arg(a, 0, "copy"), *m = new_map();
+    root(OBJ_V(m));
+    for (int i = 0; i < x->len; i++) map_set(m, x->keys[i], x->vals[i]);
+    vm.top--;
+    return OBJ_V(m);
+}
+
+/* ---- math ---- */
+#define MATH1(name, expr) static Value n_##name(int argc, Value *a) { (void)argc; double x = num_arg(a, 0, #name); return NUM_V(expr); }
+MATH1(sin, sin(x)) MATH1(cos, cos(x)) MATH1(tan, tan(x)) MATH1(asin, asin(x)) MATH1(acos, acos(x))
+MATH1(atan, atan(x)) MATH1(exp, exp(x)) MATH1(log, log(x)) MATH1(ceil, ceil(x)) MATH1(round, floor(x + 0.5))
+MATH1(fract, x - floor(x)) MATH1(sign, (x > 0) - (x < 0))
+static Value n_atan2(int argc, Value *a) { (void)argc; return NUM_V(atan2(num_arg(a, 0, "atan2"), num_arg(a, 1, "atan2"))); }
+static Value n_min(int argc, Value *a) { double m = num_arg(a, 0, "min"); for (int i = 1; i < argc; i++) { double v = num_arg(a, i, "min"); if (v < m) m = v; } return NUM_V(m); }
+static Value n_max(int argc, Value *a) { double m = num_arg(a, 0, "max"); for (int i = 1; i < argc; i++) { double v = num_arg(a, i, "max"); if (v > m) m = v; } return NUM_V(m); }
+static Value n_clamp(int argc, Value *a) { (void)argc; double x = num_arg(a, 0, "clamp"), lo = num_arg(a, 1, "clamp"), hi = num_arg(a, 2, "clamp"); return NUM_V(x < lo ? lo : x > hi ? hi : x); }
+static Value n_lerp(int argc, Value *a) { (void)argc; double x = num_arg(a, 0, "lerp"), y = num_arg(a, 1, "lerp"), t = num_arg(a, 2, "lerp"); return NUM_V(x + (y - x) * t); }
+static Value n_smoothstep(int argc, Value *a) {
+    (void)argc;
+    double e0 = num_arg(a, 0, "smoothstep"), e1 = num_arg(a, 1, "smoothstep"), x = num_arg(a, 2, "smoothstep");
+    double t = e1 == e0 ? 0 : (x - e0) / (e1 - e0);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return NUM_V(t * t * (3 - 2 * t));
+}
+
+/* deterministic xorshift64* generator */
+static uint64_t rng_state = 0x2545F4914F6CDD1DULL;
+static uint64_t rng_next(void) {
+    rng_state ^= rng_state >> 12; rng_state ^= rng_state << 25; rng_state ^= rng_state >> 27;
+    return rng_state * 0x2545F4914F6CDD1DULL;
+}
+void loom_seed(uint64_t s) { rng_state = s ? s * 0x9E3779B97F4A7C15ULL | 1 : 1; for (int i = 0; i < 4; i++) rng_next(); }
+static Value n_seed(int argc, Value *a) { (void)argc; loom_seed((uint64_t)num_arg(a, 0, "seed")); return NIL_V; }
+static Value n_rand(int argc, Value *a) { (void)argc; (void)a; return NUM_V((double)(rng_next() >> 11) / 9007199254740992.0); }
+static Value n_rand_int(int argc, Value *a) {
+    (void)argc;
+    double n = num_arg(a, 0, "rand_int");
+    if (n < 1) loom_error(0, "rand_int() needs a positive limit");
+    return NUM_V((double)(rng_next() % (uint64_t)n));
+}
+
+/* 3D value noise in [0, 1], smooth, deterministic */
+static double lattice(int x, int y, int z) {
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)z * 2147483647u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return (double)(h & 0xFFFFFF) / 16777215.0;
+}
+static double fade(double t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+static Value n_noise(int argc, Value *a) {
+    double x = num_arg(a, 0, "noise"), y = argc > 1 ? num_arg(a, 1, "noise") : 0, z = argc > 2 ? num_arg(a, 2, "noise") : 0;
+    double fx = floor(x), fy = floor(y), fz = floor(z);
+    int ix = (int)fx, iy = (int)fy, iz = (int)fz;
+    double u = fade(x - fx), v = fade(y - fy), w = fade(z - fz);
+    double c[2][2][2];
+    for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) for (int k = 0; k < 2; k++) c[i][j][k] = lattice(ix + i, iy + j, iz + k);
+#define LP(p, q, t) ((p) + ((q) - (p)) * (t))
+    double x00 = LP(c[0][0][0], c[1][0][0], u), x10 = LP(c[0][1][0], c[1][1][0], u);
+    double x01 = LP(c[0][0][1], c[1][0][1], u), x11 = LP(c[0][1][1], c[1][1][1], u);
+    return NUM_V(LP(LP(x00, x10, v), LP(x01, x11, v), w));
+#undef LP
+}
+
+static const struct { const char *name; int min, max; NativeFn fn; } MATH_BUILTINS[] = {
+    {"keys", 1, 1, n_keys}, {"values", 1, 1, n_values}, {"has", 2, 2, n_has}, {"del", 2, 2, n_del}, {"copy", 1, 1, n_copy},
+    {"sin", 1, 1, n_sin}, {"cos", 1, 1, n_cos}, {"tan", 1, 1, n_tan}, {"asin", 1, 1, n_asin}, {"acos", 1, 1, n_acos},
+    {"atan", 1, 1, n_atan}, {"atan2", 2, 2, n_atan2}, {"exp", 1, 1, n_exp}, {"log", 1, 1, n_log},
+    {"ceil", 1, 1, n_ceil}, {"round", 1, 1, n_round}, {"fract", 1, 1, n_fract}, {"sign", 1, 1, n_sign},
+    {"min", 1, -1, n_min}, {"max", 1, -1, n_max}, {"clamp", 3, 3, n_clamp}, {"lerp", 3, 3, n_lerp},
+    {"smoothstep", 3, 3, n_smoothstep}, {"seed", 1, 1, n_seed}, {"rand", 0, 0, n_rand}, {"rand_int", 1, 1, n_rand_int},
+    {"noise", 1, 3, n_noise},
+};
+
+void install_math_builtins(void) {
+    for (size_t i = 0; i < sizeof MATH_BUILTINS / sizeof *MATH_BUILTINS; i++) {
+        ObjNative *n = (ObjNative *)alloc_obj(sizeof(ObjNative), O_NATIVE, true);
+        n->name = MATH_BUILTINS[i].name;
+        n->min = MATH_BUILTINS[i].min;
+        n->max = MATH_BUILTINS[i].max;
+        n->fn = MATH_BUILTINS[i].fn;
+        env_define(vm.globals, intern(n->name, (int)strlen(n->name)), OBJ_V(n));
+    }
+    env_define(vm.globals, intern("PI", 2), NUM_V(3.14159265358979323846));
+    env_define(vm.globals, intern("TAU", 3), NUM_V(6.28318530717958647692));
+}
+
 static const struct { const char *name; int min, max; NativeFn fn; } BUILTINS[] = {
     {"print", 0, -1, n_print}, {"write", 0, -1, n_write}, {"input", 0, 1, n_input},
     {"exit", 0, 1, n_exit}, {"assert", 1, 2, n_assert},
@@ -271,6 +394,7 @@ static const struct { const char *name; int min, max; NativeFn fn; } BUILTINS[] 
 };
 
 void install_builtins(void) {
+    install_math_builtins();
     for (size_t i = 0; i < sizeof BUILTINS / sizeof *BUILTINS; i++) {
         ObjNative *n = (ObjNative *)alloc_obj(sizeof(ObjNative), O_NATIVE, true);
         n->name = BUILTINS[i].name;
@@ -279,4 +403,6 @@ void install_builtins(void) {
         n->fn = BUILTINS[i].fn;
         env_define(vm.globals, intern(n->name, (int)strlen(n->name)), OBJ_V(n));
     }
+    install_gfx_builtins();
+    install_3d_builtins();
 }
