@@ -7,11 +7,24 @@
 #include "loom.h"
 
 typedef struct Loop {
-    int depth, start;
+    int depth;          /* scope depth to unwind to on break */
+    int cont_depth;     /* scope depth to unwind to on continue */
+    int start;
+    bool is_for;
     int *breaks;
     int nbreaks, cbreaks;
+    int *conts;         /* pending continue jumps (for-loops patch these to the increment) */
+    int nconts, cconts;
     struct Loop *outer;
 } Loop;
+
+static void add_jump(int **arr, int *n, int *cap, int v) {
+    if (*n == *cap) {
+        *cap = *cap ? *cap * 2 : 4;
+        *arr = realloc(*arr, (size_t)*cap * sizeof(int));
+    }
+    (*arr)[(*n)++] = v;
+}
 
 typedef struct Comp {
     ObjFunc *fn;
@@ -137,6 +150,30 @@ static void primary(void) {
         emit(OP_LIST, n, t.line);
         break;
     }
+    case T_LBRACE: {                       /* map literal: {name: expr, "other key": expr} */
+        int n = 0;
+        if (!check(T_RBRACE)) {
+            do {
+                if (check(T_RBRACE)) break;
+                Token k = P.cur;
+                if (k.type == T_ID) {
+                    advance();
+                    emit(OP_CONST, add_const(OBJ_V(intern(k.start, k.len))), k.line);
+                } else if (k.type == T_STR) {
+                    advance();
+                    string_literal(k);
+                } else {
+                    loom_error(k.line, "expected a map key (name or string)");
+                }
+                expect(T_COLON, "':'");
+                expr();
+                n++;
+            } while (match(T_COMMA));
+        }
+        expect(T_RBRACE, "'}'");
+        emit(OP_MAP, n, t.line);
+        break;
+    }
     case T_FN: {
         ObjFunc *f = function("<lambda>");
         emit(OP_MAKEFN, add_const(OBJ_V(f)), t.line);
@@ -164,6 +201,12 @@ static void postfix(void) {
         } else if (match(T_LBRACK)) {
             expr();
             expect(T_RBRACK, "']'");
+            emit(OP_INDEX, 0, line);
+            lv_end = C->fn->ncode;
+        } else if (match(T_DOT)) {
+            Token f = P.cur;
+            expect(T_ID, "a field name");
+            emit(OP_CONST, add_const(OBJ_V(intern(f.start, f.len))), f.line);
             emit(OP_INDEX, 0, line);
             lv_end = C->fn->ncode;
         } else {
@@ -224,8 +267,41 @@ static void binary(int min_prec) {
     }
 }
 
+static bool compound_op(TokType t, int *op) {
+    switch (t) {
+    case T_PLUSEQ: *op = OP_ADD; return true;
+    case T_MINUSEQ: *op = OP_SUB; return true;
+    case T_STAREQ: *op = OP_MUL; return true;
+    case T_SLASHEQ: *op = OP_DIV; return true;
+    default: return false;
+    }
+}
+
 static void expr(void) {
     binary(0);
+    int cop;
+    if (compound_op(P.cur.type, &cop)) {            /* x += e  /  o[i] -= e  /  p.x *= e */
+        int cline = P.cur.line;
+        advance();
+        ObjFunc *cf = C->fn;
+        Instr clast = cf->ncode ? cf->code[cf->ncode - 1] : (Instr){0, 0, 0};
+        if (lv_end == cf->ncode && clast.op == OP_LOAD) {
+            expr();
+            emit(cop, 0, cline);
+            emit(OP_DUP, 0, cline);
+            emit(OP_STORE, clast.arg, cline);
+        } else if (lv_end == cf->ncode && clast.op == OP_INDEX) {
+            cf->ncode--;
+            emit(OP_DUP2, 0, cline);
+            emit(OP_INDEX, 0, cline);
+            expr();
+            emit(cop, 0, cline);
+            emit(OP_SETINDEX, 0, cline);
+        } else {
+            loom_error(cline, "invalid assignment target");
+        }
+        return;
+    }
     if (!check(T_EQ)) return;
     int line = P.cur.line;
     advance();
@@ -279,7 +355,7 @@ static void if_stmt(void) {
 static void while_stmt(void) {
     int line = P.cur.line;
     advance();
-    Loop loop = {C->depth, C->fn->ncode, NULL, 0, 0, C->loop};
+    Loop loop = {C->depth, C->depth, C->fn->ncode, false, NULL, 0, 0, NULL, 0, 0, C->loop};
     C->loop = &loop;
     expr();
     int jf = emit(OP_JMPF, 0, line);
@@ -288,6 +364,64 @@ static void while_stmt(void) {
     patch(jf);
     for (int i = 0; i < loop.nbreaks; i++) patch(loop.breaks[i]);
     free(loop.breaks);
+    free(loop.conts);
+    C->loop = loop.outer;
+}
+
+static int hidden(const char *name) { return add_const(OBJ_V(intern(name, (int)strlen(name)))); }
+
+/* for x in iterable { ... }  -- iterates lists, string characters or map keys.
+ * Layout: ENTER; <iter>; DEFINE $it; 0; DEFINE $ix; loop: $ix < len($it) ... */
+static void for_stmt(void) {
+    int line = P.cur.line;
+    advance();
+    Token var = P.cur;
+    expect(T_ID, "a loop variable");
+    expect(T_IN, "'in'");
+    Loop loop = {C->depth, C->depth + 1, 0, true, NULL, 0, 0, NULL, 0, 0, C->loop};
+    emit(OP_ENTER, 0, line);
+    C->depth++;
+    expr();
+    emit(OP_ITER, 0, line);
+    emit(OP_DEFINE, hidden("$it"), line);
+    emit(OP_CONST, add_const(NUM_V(0)), line);
+    emit(OP_DEFINE, hidden("$ix"), line);
+    loop.start = C->fn->ncode;
+    C->loop = &loop;
+    emit(OP_LOAD, hidden("$ix"), line);
+    emit(OP_LOAD, hidden("$it"), line);
+    emit(OP_LEN, 0, line);
+    emit(OP_LT, 0, line);
+    int jf = emit(OP_JMPF, 0, line);
+
+    int bline = P.cur.line;
+    expect(T_LBRACE, "'{'");
+    emit(OP_ENTER, 0, bline);
+    C->depth++;
+    emit(OP_LOAD, hidden("$it"), bline);
+    emit(OP_LOAD, hidden("$ix"), bline);
+    emit(OP_INDEX, 0, bline);
+    emit(OP_DEFINE, name_const(var), bline);
+    while (!check(T_RBRACE)) {
+        if (check(T_EOF)) loom_error(bline, "unterminated block");
+        statement();
+    }
+    advance();
+    C->depth--;
+    emit(OP_EXIT, 0, bline);
+
+    for (int i = 0; i < loop.nconts; i++) patch(loop.conts[i]);   /* continue lands here */
+    emit(OP_LOAD, hidden("$ix"), line);
+    emit(OP_CONST, add_const(NUM_V(1)), line);
+    emit(OP_ADD, 0, line);
+    emit(OP_STORE, hidden("$ix"), line);
+    emit(OP_JMP, loop.start, line);
+    patch(jf);
+    emit(OP_EXIT, 0, line);                                         /* leave the hidden scope */
+    C->depth--;
+    for (int i = 0; i < loop.nbreaks; i++) patch(loop.breaks[i]);
+    free(loop.breaks);
+    free(loop.conts);
     C->loop = loop.outer;
 }
 
@@ -297,13 +431,11 @@ static void loop_jump(bool is_break) {
     expect(T_SEMI, "';'");
     if (!C->loop) loom_error(t.line, "'%s' outside of a loop", is_break ? "break" : "continue");
     Loop *loop = C->loop;
-    for (int i = C->depth - loop->depth; i > 0; i--) emit(OP_EXIT, 0, t.line);
-    if (!is_break) { emit(OP_JMP, loop->start, t.line); return; }
-    if (loop->nbreaks == loop->cbreaks) {
-        loop->cbreaks = loop->cbreaks ? loop->cbreaks * 2 : 4;
-        loop->breaks = realloc(loop->breaks, (size_t)loop->cbreaks * sizeof(int));
-    }
-    loop->breaks[loop->nbreaks++] = emit(OP_JMP, 0, t.line);
+    int target_depth = is_break ? loop->depth : loop->cont_depth;
+    for (int i = C->depth - target_depth; i > 0; i--) emit(OP_EXIT, 0, t.line);
+    if (is_break) add_jump(&loop->breaks, &loop->nbreaks, &loop->cbreaks, emit(OP_JMP, 0, t.line));
+    else if (loop->is_for) add_jump(&loop->conts, &loop->nconts, &loop->cconts, emit(OP_JMP, 0, t.line));
+    else emit(OP_JMP, loop->start, t.line);
 }
 
 static void statement(void) {
@@ -334,6 +466,7 @@ static void statement(void) {
         break;
     case T_IF: if_stmt(); return;
     case T_WHILE: while_stmt(); return;
+    case T_FOR: for_stmt(); return;
     case T_RETURN:
         advance();
         if (check(T_SEMI)) emit(OP_CONST, add_const(NIL_V), t.line);
@@ -418,7 +551,7 @@ static void dump(ObjFunc *f, int indent) {
             break;
         }
         case OP_JMP: case OP_JMPF: case OP_JMPF_KEEP: case OP_JMPT_KEEP:
-        case OP_LIST: case OP_CALL:
+        case OP_LIST: case OP_MAP: case OP_CALL:
             printf("%d", in.arg);
             break;
         default: break;

@@ -132,6 +132,108 @@ void list_push(ObjList *l, Value v) {
     l->items[l->len++] = v;
 }
 
+/* ---------- maps ---------- */
+static uint32_t hash_value(Value v) {
+    switch (v.t) {
+    case V_NIL: return 7;
+    case V_BOOL: return v.as.b ? 11 : 13;
+    case V_NUM: {
+        double d = v.as.n;
+        if (d == 0) d = 0;                      /* -0 and 0 hash alike */
+        uint64_t u;
+        memcpy(&u, &d, sizeof u);
+        u ^= u >> 33; u *= 0xff51afd7ed558ccdULL; u ^= u >> 33;
+        return (uint32_t)u;
+    }
+    case V_OBJ:
+        if (v.as.o->type == O_STR) return hash_str(((ObjString *)v.as.o)->chars, ((ObjString *)v.as.o)->len);
+        loom_error(0, "%s cannot be used as a map key", type_name(v));
+    }
+    return 0;
+}
+
+ObjMap *new_map(void) {
+    ObjMap *m = (ObjMap *)alloc_obj(sizeof(ObjMap), O_MAP, false);
+    m->len = m->cap = m->icap = 0;
+    m->keys = m->vals = NULL;
+    m->index = NULL;
+    return m;
+}
+
+static void map_place(ObjMap *m, int entry) {
+    uint32_t idx = hash_value(m->keys[entry]) & (uint32_t)(m->icap - 1);
+    while (m->index[idx]) idx = (idx + 1) & (uint32_t)(m->icap - 1);
+    m->index[idx] = entry + 1;
+}
+
+static void map_reindex(ObjMap *m, int icap) {
+    free(m->index);
+    m->index = xalloc((size_t)icap * sizeof(int));
+    memset(m->index, 0, (size_t)icap * sizeof(int));
+    m->icap = icap;
+    for (int i = 0; i < m->len; i++) map_place(m, i);
+}
+
+static int map_find(ObjMap *m, Value k) {
+    if (!m->icap) { (void)hash_value(k); return -1; }
+    uint32_t idx = hash_value(k) & (uint32_t)(m->icap - 1);
+    while (m->index[idx]) {
+        int e = m->index[idx] - 1;
+        if (values_equal(m->keys[e], k)) return e;
+        idx = (idx + 1) & (uint32_t)(m->icap - 1);
+    }
+    return -1;
+}
+
+Value map_get(ObjMap *m, Value k, bool *found) {
+    int e = map_find(m, k);
+    if (found) *found = e >= 0;
+    return e >= 0 ? m->vals[e] : NIL_V;
+}
+
+void map_set(ObjMap *m, Value k, Value v) {
+    int e = map_find(m, k);
+    if (e >= 0) { m->vals[e] = v; return; }
+    if (m->len == m->cap) {
+        int ncap = m->cap ? m->cap * 2 : 4;
+        m->keys = xrealloc(m->keys, (size_t)ncap * sizeof(Value));
+        m->vals = xrealloc(m->vals, (size_t)ncap * sizeof(Value));
+        vm.bytes += (size_t)(ncap - m->cap) * 2 * sizeof(Value);
+        m->cap = ncap;
+    }
+    if ((m->len + 1) * 2 > m->icap) {
+        int icap = m->icap ? m->icap * 2 : 8;
+        vm.bytes += (size_t)(icap - m->icap) * sizeof(int);
+        map_reindex(m, icap);
+    }
+    m->keys[m->len] = k;
+    m->vals[m->len] = v;
+    m->len++;
+    map_place(m, m->len - 1);
+}
+
+bool map_delete(ObjMap *m, Value k) {
+    int e = map_find(m, k);
+    if (e < 0) return false;
+    memmove(m->keys + e, m->keys + e + 1, (size_t)(m->len - e - 1) * sizeof(Value));
+    memmove(m->vals + e, m->vals + e + 1, (size_t)(m->len - e - 1) * sizeof(Value));
+    m->len--;
+    map_reindex(m, m->icap);
+    return true;
+}
+
+ObjMesh *new_mesh(int nv, int nt) {
+    ObjMesh *m = (ObjMesh *)alloc_obj(sizeof(ObjMesh), O_MESH, false);
+    m->nv = nv;
+    m->nt = nt;
+    m->pos = xalloc((size_t)nv * 3 * sizeof(double));
+    m->nrm = xalloc((size_t)nv * 3 * sizeof(double));
+    m->uv = xalloc((size_t)nv * 2 * sizeof(double));
+    m->idx = xalloc((size_t)nt * 3 * sizeof(int));
+    vm.bytes += (size_t)nv * 8 * sizeof(double) + (size_t)nt * 3 * sizeof(int);
+    return m;
+}
+
 ObjEnv *new_env(ObjEnv *parent) {
     ObjEnv *e = (ObjEnv *)alloc_obj(sizeof(ObjEnv), O_ENV, false);
     e->parent = parent;
@@ -206,6 +308,8 @@ const char *type_name(Value v) {
         switch (v.as.o->type) {
         case O_STR: return "string";
         case O_LIST: return "list";
+        case O_MAP: return "map";
+        case O_MESH: return "mesh";
         default: return "function";
         }
     }
@@ -247,6 +351,34 @@ void show_value(Buf *b, Value v, bool quote, int depth) {
             show_value(b, l->items[i], true, depth + 1);
         }
         buf_add(b, "]", 1);
+        return;
+    }
+    case O_MAP: {
+        ObjMap *m = (ObjMap *)v.as.o;
+        if (depth > 8) { buf_add(b, "{...}", 5); return; }
+        buf_add(b, "{", 1);
+        for (int i = 0; i < m->len; i++) {
+            if (i) buf_add(b, ", ", 2);
+            Value k = m->keys[i];
+            bool bare = IS_OBJ(k, O_STR) && ((ObjString *)k.as.o)->len > 0;
+            if (bare) {
+                ObjString *ks = (ObjString *)k.as.o;
+                for (int j = 0; j < ks->len; j++) {
+                    char c = ks->chars[j];
+                    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (j && c >= '0' && c <= '9'))) bare = false;
+                }
+            }
+            show_value(b, k, !bare, depth + 1);
+            buf_add(b, ": ", 2);
+            show_value(b, m->vals[i], true, depth + 1);
+        }
+        buf_add(b, "}", 1);
+        return;
+    }
+    case O_MESH: {
+        char tmp[64];
+        int n = snprintf(tmp, sizeof tmp, "<mesh %d triangles>", ((ObjMesh *)v.as.o)->nt);
+        buf_add(b, tmp, n);
         return;
     }
     case O_FUNC: case O_CLOSURE: {
@@ -293,6 +425,11 @@ static void blacken(Obj *o) {
         for (int i = 0; i < l->len; i++) mark_val(l->items[i]);
         break;
     }
+    case O_MAP: {
+        ObjMap *m = (ObjMap *)o;
+        for (int i = 0; i < m->len; i++) { mark_val(m->keys[i]); mark_val(m->vals[i]); }
+        break;
+    }
     case O_CLOSURE: mark_obj((Obj *)((ObjClosure *)o)->env); break;
     case O_ENV: {
         ObjEnv *e = (ObjEnv *)o;
@@ -309,6 +446,8 @@ static size_t obj_size(Obj *o) {
     case O_STR: return sizeof(ObjString) + (size_t)((ObjString *)o)->len + 1;
     case O_LIST: return sizeof(ObjList) + (size_t)((ObjList *)o)->cap * sizeof(Value);
     case O_ENV: return sizeof(ObjEnv) + (size_t)((ObjEnv *)o)->cap * (sizeof(Value) + sizeof(void *));
+    case O_MAP: return sizeof(ObjMap) + (size_t)((ObjMap *)o)->cap * 2 * sizeof(Value) + (size_t)((ObjMap *)o)->icap * sizeof(int);
+    case O_MESH: return sizeof(ObjMesh) + (size_t)((ObjMesh *)o)->nv * 8 * sizeof(double) + (size_t)((ObjMesh *)o)->nt * 3 * sizeof(int);
     case O_CLOSURE: return sizeof(ObjClosure);
     default: return sizeof(ObjNative);
     }
@@ -317,6 +456,11 @@ static size_t obj_size(Obj *o) {
 static void free_obj(Obj *o) {
     if (o->type == O_LIST) free(((ObjList *)o)->items);
     else if (o->type == O_ENV) { free(((ObjEnv *)o)->names); free(((ObjEnv *)o)->vals); }
+    else if (o->type == O_MAP) { free(((ObjMap *)o)->keys); free(((ObjMap *)o)->vals); free(((ObjMap *)o)->index); }
+    else if (o->type == O_MESH) {
+        ObjMesh *m = (ObjMesh *)o;
+        free(m->pos); free(m->nrm); free(m->uv); free(m->idx);
+    }
     free(o);
 }
 
