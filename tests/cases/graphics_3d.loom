@@ -1,0 +1,73 @@
+# 3D pipeline checks use exact colours (lighting off) and structure, not float-sensitive hashes.
+game(64, 48, "3d test");
+fn count_lit() {
+    let n = 0;
+    for y in range(48) { for x in range(64) { if get_pixel(x, y) != 0 { n += 1; } } }
+    return n;
+}
+
+lighting(false);
+clear(BLACK);
+camera(0, 0, 4, 0, 0, 0, 60);
+push_matrix(); translate(0, 0, -2); draw_mesh(cube(), RED); pop_matrix();      # far
+push_matrix(); translate(0, 0, 1); scale(0.8); draw_mesh(cube(), BLUE); pop_matrix();  # near
+print("near hides far:", get_pixel(32, 24) == BLUE, "corner empty:", get_pixel(0, 0) == 0);
+
+clear(BLACK);                                   # draw order must not matter (z-buffer)
+push_matrix(); translate(0, 0, 1); scale(0.8); draw_mesh(cube(), BLUE); pop_matrix();
+push_matrix(); translate(0, 0, -2); draw_mesh(cube(), RED); pop_matrix();
+print("order independent:", get_pixel(32, 24) == BLUE);
+
+clear(BLACK);                                   # behind the camera is clipped away
+push_matrix(); translate(0, 0, 10); draw_mesh(cube(), RED); pop_matrix();
+print("behind camera drawn:", count_lit());
+
+clear(BLACK);                                   # a floor passing under the camera is near-clipped, not garbled
+push_matrix(); translate(0, -1, 0); scale(40, 1, 40); draw_mesh(plane(1), GREEN); pop_matrix();
+print("near clip ok:", get_pixel(32, 46) == GREEN, get_pixel(5, 40) == GREEN, get_pixel(32, 2) == 0);
+
+clear(BLACK);                                   # winding: front face visible, flipped face culled
+let tri = mesh([[-1, -1, 0], [1, -1, 0], [0, 1, 0]], [[0, 1, 2]]);
+let flipped = mesh([[-1, -1, 0], [0, 1, 0], [1, -1, 0]], [[0, 1, 2]]);
+draw_mesh(flipped, RED);
+print("flipped culled:", count_lit());
+draw_mesh(tri, YELLOW);
+print("front visible:", get_pixel(32, 30) == YELLOW);
+cull(false);
+clear(BLACK);
+draw_mesh(flipped, RED);
+print("cull off shows it:", get_pixel(32, 30) == RED);
+cull(true);
+
+clear(BLACK);                                   # wireframe leaves the interior empty
+wireframe(true);
+push_matrix(); scale(2); draw_mesh(cube(), WHITE); pop_matrix();
+wireframe(false);
+print("wire:", get_pixel(38, 24) == 0, count_lit() > 20);
+
+clear(BLACK);                                   # mesh shaders: colour, discard
+mesh_shader(fn(u, v, nx, ny, nz, wx, wy, wz) { return 0x00FF00; });
+draw_mesh(tri);
+print("shader colour:", get_pixel(32, 30) == 0x00FF00);
+clear(BLACK);
+mesh_shader(fn(u, v, nx, ny, nz, wx, wy, wz) { return nil; });
+draw_mesh(tri);
+print("shader discard:", count_lit());
+mesh_shader(nil);
+
+clear(BLACK);                                   # lighting darkens faces away from the light
+lighting(true);
+ambient(0.1);
+light(0, 0, 1);
+draw_mesh(tri, 0xFFFFFF);
+let lit = get_pixel(32, 30);
+clear(BLACK);
+light(0, 0, -1);
+cull(false);
+draw_mesh(tri, 0xFFFFFF);
+print("light matters:", lit != get_pixel(32, 30), red(lit) > 200);
+cull(true);
+
+let p = project(0, 0, 0);
+print("project:", floor(p[0]), floor(p[1]), project(0, 0, 10));
+print(type(cube()), cube());

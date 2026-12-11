@@ -1,0 +1,3 @@
+# expect: shader must return a color number
+game(4, 4);
+shader_fill(fn(x, y, u, v, t) { return "red"; });

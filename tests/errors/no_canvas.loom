@@ -1,0 +1,2 @@
+# expect: call game(width, height) first
+clear();

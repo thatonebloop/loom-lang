@@ -1,0 +1,2 @@
+# expect: bad vertex index in triangle 0
+mesh([[0, 0, 0]], [[0, 1, 2]]);

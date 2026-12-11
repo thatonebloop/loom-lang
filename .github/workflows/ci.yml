@@ -16,9 +16,12 @@ jobs:
         run: make
       - name: Tests (normal + GC stress)
         run: make test
-      - name: Examples
+      - name: Language examples
         run: |
           for f in examples/*.loom; do echo "== $f"; ./loom "$f" || exit 1; done
+      - name: Game demos (headless)
+        run: |
+          for f in examples/games/*.loom; do echo "== $f"; ./loom --headless --frames 30 --png /tmp/frame.png "$f" || exit 1; done
 
   sanitizers:
     runs-on: ubuntu-latest
@@ -29,5 +32,8 @@ jobs:
           mkdir -p build
           cc -std=c11 -D_POSIX_C_SOURCE=200809L -g -O1 -fsanitize=address,undefined \
              -fno-omit-frame-pointer src/*.c -o build/loom-asan -lm
-      - name: Run tests under sanitizers with GC stress
+      - name: Tests under sanitizers with GC stress
         run: LOOM_GC_STRESS=1 ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 sh tests/run.sh build/loom-asan
+      - name: Demos under sanitizers with GC stress
+        run: |
+          for f in examples/games/*.loom; do LOOM_GC_STRESS=1 ASAN_OPTIONS=detect_leaks=0 build/loom-asan --headless --frames 15 "$f" || exit 1; done

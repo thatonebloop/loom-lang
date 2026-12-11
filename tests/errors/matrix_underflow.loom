@@ -1,0 +1,2 @@
+# expect: pop_matrix() without push_matrix()
+pop_matrix();

@@ -1,0 +1,3 @@
+# expect: unknown key "banana"
+game(4, 4);
+key("banana");

@@ -1,0 +1,3 @@
+# expect: argument 1 must be a mesh
+game(4, 4);
+draw_mesh(5);

@@ -1,0 +1,53 @@
+# RAYMARCH - a tiny signed-distance-field renderer running entirely in a Loom shader.
+game(80, 44, "Raymarch");
+fps(15);
+
+let T = 0;
+
+# distance to the nearest surface: a bouncing sphere over a floor
+fn scene(x, y, z) {
+    let sphere_y = 0.2 + abs(sin(T * 2)) * 0.9;
+    let s = sqrt(x * x + (y - sphere_y) * (y - sphere_y) + z * z) - 0.8;
+    return min(s, y + 1);
+}
+
+fn shade(x, y, u, v, t) {
+    let dx = (u - 0.5) * 2.2;
+    let dy = (0.5 - v) * 1.2;
+    let dz = 1.4;
+    let len = sqrt(dx * dx + dy * dy + dz * dz);
+    dx /= len; dy /= len; dz /= len;
+    let ox = 0; let oy = 0.6; let oz = -3.5;
+    let dist = 0;
+    let i = 0;
+    while i < 28 {
+        let d = scene(ox + dx * dist, oy + dy * dist, oz + dz * dist);
+        if d < 0.01 { break; }
+        dist += d;
+        if dist > 20 { break; }
+        i += 1;
+    }
+    if dist > 20 { return mix(0x101030, 0x5060C0, 1 - v); }
+    let hx = ox + dx * dist; let hy = oy + dy * dist; let hz = oz + dz * dist;
+    if hy < -0.98 {                                  # checkered floor
+        let c = (floor(hx) + floor(hz)) % 2;
+        let base = 0xE8E8F0;
+        if c != 0 { base = 0x40407A; }
+        return shade_fog(base, dist);
+    }
+    let e = 0.01;                                    # normal by central differences
+    let nx = scene(hx + e, hy, hz) - scene(hx - e, hy, hz);
+    let ny = scene(hx, hy + e, hz) - scene(hx, hy - e, hz);
+    let nz = scene(hx, hy, hz + e) - scene(hx, hy, hz - e);
+    let nl = sqrt(nx * nx + ny * ny + nz * nz);
+    let light = max(0.15, (nx * 0.5 + ny * 0.8 - nz * 0.4) / nl);
+    return shade_fog(mix(0x300808, 0xFF5530, light), dist);
+}
+
+fn shade_fog(c, dist) { return mix(c, 0x5060C0, clamp((dist - 6) / 14, 0, 1)); }
+
+while frame() {
+    T = time();
+    shader_fill(shade);
+    text("RAYMARCH", 3, 3, WHITE);
+}

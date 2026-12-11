@@ -1,0 +1,44 @@
+# LAVA PLANET - procedural shader on a 3D sphere, an orbiting moon and a starfield.
+game(120, 66, "Lava Planet");
+fps(30);
+
+let planet = sphere(26);
+let moon = sphere(12);
+let stars = [];
+for i in range(220) {
+    let a = rand() * TAU;
+    let b = acos(rand() * 2 - 1);
+    push(stars, {x: 40 * sin(b) * cos(a), y: 40 * cos(b), z: 40 * sin(b) * sin(a), c: 0.4 + rand() * 0.6});
+}
+
+let lava = fn(u, v, nx, ny, nz, wx, wy, wz) {
+    let h = fbm(wx * 3.2 + 7, wy * 3.2, wz * 3.2);
+    if h > 0.64 { return mix(0xFFD060, 0xFFFFFF, (h - 0.64) * 6); }   # molten
+    if h > 0.5 { return mix(0xCC2200, 0xFF8800, (h - 0.5) * 7); }     # glowing crust
+    return mix(0x120404, 0x5A1008, h * 2);                            # cooled rock
+};
+
+let angle = 0;
+while frame() {
+    angle += delta() * 0.5;
+    clear(rgb(3, 3, 10));
+    camera(0, 0.8, 4.4, 0, 0, 0, 48);
+    light(1, 0.4, 1);
+    fog(nil);
+
+    lighting(false);
+    for s in stars { point3(s.x, s.y, s.z, rgb(255 * s.c, 255 * s.c, 255 * s.c)); }
+    lighting(true);
+
+    mesh_shader(lava);
+    push_matrix(); rotate_y(angle); rotate_z(0.4); scale(2.3); draw_mesh(planet); pop_matrix();
+    mesh_shader(nil);
+
+    push_matrix();
+    translate(3.2 * cos(angle * 1.7), 0.4 * sin(angle * 1.7), 3.2 * sin(angle * 1.7));
+    scale(0.55);
+    draw_mesh(moon, rgb(190, 190, 200));
+    pop_matrix();
+
+    text("LAVA PLANET", 3, 3, ORANGE);
+}

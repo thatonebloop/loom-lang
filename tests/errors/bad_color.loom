@@ -1,0 +1,3 @@
+# expect: argument 1 must be a color
+game(4, 4);
+clear("red");

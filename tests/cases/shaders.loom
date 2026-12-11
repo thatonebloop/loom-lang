@@ -1,0 +1,29 @@
+# Shaders are ordinary Loom closures called per pixel; they must survive GC and capture state.
+game(24, 16, "shader test");
+let offset = 0.25;
+shader_fill(fn(x, y, u, v, t) {
+    if x == 3 and y == 4 { return 0x00FF00; }
+    if y == 0 { return nil; }                       # nil leaves the pixel untouched
+    return rgbf(u, v, offset);
+});
+print(get_pixel(3, 4) == 0x00FF00, get_pixel(0, 0), get_pixel(23, 15) != 0);
+print(red(get_pixel(12, 8)) > 100, blue(get_pixel(12, 8)));
+
+# a shader that allocates heavily (lists, strings, maps) while the framebuffer fills
+let made = 0;
+shader_fill(fn(x, y, u, v, t) {
+    let junk = [x, y, str(x * y), {a: x, b: [y]}];
+    made += len(junk);
+    return rgb(x * 10, y * 15, junk[3].a);
+});
+print(made, get_pixel(5, 5) == rgb(50, 75, 5));
+
+# the fullscreen shader sees time(): headless time is a deterministic frame clock
+let seen = [];
+let n = 0;
+while frame() {
+    n += 1;
+    if n > 3 { break; }
+    push(seen, time());
+}
+print(seen, delta());

@@ -1,0 +1,11 @@
+{x: 11, y: 10, "hello world": 3, z: [-6, 2]} 4 nil true ["x", "y", "hello world", "z"]
+x -> 11
+hello world -> 3
+z -> [-6, 2]
+9 255 16746496
+a -b -c -
+[0, 10, 20]
+0 0  1 0  
+{2.5: "x", k: nil} false [1, 2]
+1 9 10 3 0 true
+true

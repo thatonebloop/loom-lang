@@ -1,0 +1,19 @@
+# 2D drawing is integer maths, so exact pixels and a frame hash are stable on every platform.
+game(32, 20, "2d test");
+clear(rgb(0, 0, 0));
+fill_rect(2, 2, 10, 6, RED);
+rect(14, 2, 8, 6, GREEN);
+fill_circle(26, 6, 4, BLUE);
+line(0, 19, 31, 10, YELLOW);
+fill_triangle(2, 18, 8, 10, 14, 18, ORANGE);
+text("Hi", 16, 12, WHITE);
+pixel(0, 0, 0x123456);
+
+print(get_pixel(3, 3) == RED, get_pixel(14, 2) == GREEN, get_pixel(15, 3) == 0, get_pixel(26, 6) == BLUE);
+print(get_pixel(0, 0) == 0x123456, get_pixel(100, 100), get_pixel(-1, 0));
+print(rgb(255, 128, 0) == 0xFF8000, red(0xFF8000), green(0xFF8000), blue(0xFF8000));
+print(mix(0x000000, 0xFFFFFF, 0.5) == 0x808080, shade(0xFF8000, 0.5) == 0x804000);
+print(hsv(0, 1, 1) == 0xFF0000, hsv(1 / 3, 1, 1) == 0x00FF00, text_width("abc"), text_width("abc", 2));
+print(frame_hash());
+clear(BLUE);
+print(get_pixel(5, 5) == BLUE, width(), height(), headless());

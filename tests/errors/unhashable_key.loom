@@ -1,0 +1,3 @@
+# expect: list cannot be used as a map key
+let m = {};
+m[[1]] = 2;

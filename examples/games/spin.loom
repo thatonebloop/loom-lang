@@ -1,0 +1,35 @@
+# SPIN - every primitive, lit and spinning. SPACE toggles wireframe, ESC quits.
+game(120, 64, "Loom 3D");
+fps(30);
+
+let shapes = [cube(), sphere(16), torus(28, 14, 0.16), cone(16), cylinder(16)];
+let colors = [RED, BLUE, YELLOW, GREEN, PINK];
+let names = ["CUBE", "BALL", "RING", "CONE", "CAN"];
+let wire = false;
+
+while frame() {
+    let t = time();
+    if key("space") { wire = not wire; }
+    clear(rgb(18, 20, 40));
+    camera(0, 1.6, 7.5, 0, 0, 0, 50);
+    light(0.5, 1, 0.8);
+    fog(rgb(18, 20, 40), 7, 18);
+    wireframe(wire);
+
+    push_matrix(); translate(0, -1.2, 0); scale(16, 1, 16); draw_mesh(plane(1), rgb(40, 46, 80)); pop_matrix();
+    let i = 0;
+    for m in shapes {
+        push_matrix();
+        translate(-4 + i * 2, 0.2 + 0.3 * sin(t * 2 + i), 0);
+        rotate_y(t * 0.9 + i);
+        rotate_x(t * 0.5);
+        scale(1.5);
+        draw_mesh(m, colors[i]);
+        pop_matrix();
+        let p = project(-4 + i * 2, -0.9, 0);
+        if p != nil { text(names[i], p[0] - len(names[i]) * 3, p[1] + (i % 2) * 9, WHITE); }
+        i += 1;
+    }
+    wireframe(false);
+    text("SPACE: wireframe", 3, 3, GRAY);
+}

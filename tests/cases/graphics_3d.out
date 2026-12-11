@@ -1,0 +1,13 @@
+near hides far: true corner empty: true
+order independent: true
+behind camera drawn: 0
+near clip ok: true true true
+flipped culled: 0
+front visible: true
+cull off shows it: true
+wire: true true
+shader colour: true
+shader discard: 0
+light matters: true true
+project: 32 24 nil
+mesh <mesh 12 triangles>
